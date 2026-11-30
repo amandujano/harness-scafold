@@ -255,6 +255,9 @@ def validate_config(config):
     elif "test" not in config["commands"]:
         errors.append("config.json: commands.test is missing")
     errors += generated_path_errors(config.get("generated_paths", []), "config.json")
+    paths = config.get("root_paths", [])
+    if not isinstance(paths, list) or not all(isinstance(path, str) and path.strip() for path in paths):
+        errors.append("config.json: root_paths must be a list of non-empty path patterns")
     return errors
 
 
@@ -265,6 +268,35 @@ def generated_path_errors(paths, label):
         if str(declared).startswith("/") or ".." in parts or set(parts) & RESERVED_DIRS:
             errors.append(f"{label}: generated path {declared} is not allowed")
     return errors
+
+
+def root_path_errors(paths, protected):
+    return [f"config.json: root path {path} is not allowed: it must stay inside the project and outside "
+            f"{', '.join(protected)}" for path in paths if root_path_forbidden(path, protected)]
+
+
+def root_path_forbidden(pattern, protected):
+    """Whether a root_paths pattern, or a concrete path, could reach a folder no grant may open."""
+    parts = pattern.casefold().split("/")
+    if pattern.startswith("/") or ".." in parts or set(parts) & RESERVED_DIRS:
+        return True
+    return any(pattern_reaches(parts, floor) for floor in protected)
+
+
+def pattern_reaches(parts, floor):
+    """Whether a glob, split into segments, can match a path under the folder a `<folder>/**` floor names."""
+    base = floor.casefold()
+    if not base.endswith("/**") or "*" in base[:-3]:
+        return bool(glob_regex(base).match("/".join(parts)))
+    folders = base[:-3].split("/")
+    for index, folder in enumerate(folders):
+        if index >= len(parts):
+            return False
+        if "**" in parts[index]:
+            return True
+        if not glob_regex(parts[index]).match(folder):
+            return False
+    return len(parts) > len(folders)
 
 
 def reachable_states(rules, sdd):
@@ -1056,7 +1088,7 @@ def collect_problems(root, with_tests=True, assume_done=None, assume_resolved=No
     if config["stack"] is None:
         return ["project is not initialized: run `harness init <stack>`"], []
 
-    errors, warnings = [], []
+    errors, warnings = root_path_errors(config.get("root_paths", []), rules["protected"]), []
     for relative in rules["required_files"]:
         if not (root / relative).is_file():
             errors.append(f"required file is missing: {relative}")
@@ -1481,7 +1513,14 @@ def closed_report(root, rel):
     return report.group(1) in closed
 
 
-def write_denial(rules, role, active, rel, root):
+def root_path_granted(rules, role, rel, root_paths):
+    """Roles flagged with root_paths may write the project's listed paths, never past the floor."""
+    if not rules["roles"][role].get("root_paths") or root_path_forbidden(rel, rules["protected"]):
+        return False
+    return matches_glob(root_paths, rel)
+
+
+def write_denial(rules, role, active, rel, root, root_paths=()):
     if rel is None:
         return None
     if closed_report(root, rel):
@@ -1490,6 +1529,8 @@ def write_denial(rules, role, active, rel, root):
         if matches_glob(rules["roles"][role].get("deny", []), rel):
             return f"role {role} may not write {rel}"
         if matches_glob(allowed_patterns(rules, role, active), rel):
+            return None
+        if root_path_granted(rules, role, rel, root_paths):
             return None
         return f"role {role} may not write {rel}"
     if matches_glob(rules["unknown_role_allow"], rel):
@@ -1628,7 +1669,7 @@ def active_name(root):
     return None
 
 
-def file_tool_denial(root, rules, role, payload):
+def file_tool_denial(root, rules, config, role, payload):
     tool = payload["tool_name"]
     tool_input = payload.get("tool_input", {})
     path = tool_input.get("file_path") or tool_input.get("notebook_path")
@@ -1637,7 +1678,7 @@ def file_tool_denial(root, rules, role, payload):
     cwd = payload.get("cwd") or str(root)
     rel = relative_path(root, cwd, path)
     active = active_name(root)
-    denial = write_denial(rules, role, active, rel, root)
+    denial = write_denial(rules, role, active, rel, root, config.get("root_paths", []))
     if denial or rel is None:
         return denial
     full = os.path.join(cwd, path)
@@ -1722,8 +1763,13 @@ def strip_redirects(words):
     argv, targets, inputs, index = [], [], [], 0
     while index < len(words):
         word = words[index]
-        if word in WRITE_REDIRECTS:
-            if index + 1 < len(words) and not words[index + 1].isdigit():
+        following = words[index + 1] if index + 1 < len(words) else ""
+        if word.isdigit() and (following in WRITE_REDIRECTS or following in READ_REDIRECTS):
+            # The lexer splits a fused fd redirect (`2>&1`, `2>file`) into `2` and
+            # the operator: the descriptor is part of the redirect, not an argument.
+            index += 1
+        elif word in WRITE_REDIRECTS:
+            if index + 1 < len(words) and not words[index + 1].isdigit() and words[index + 1] != "-":
                 targets.append(words[index + 1])
             index += 2
         elif word in READ_REDIRECTS:
@@ -2094,9 +2140,10 @@ class Policy:
         self.role = role
         self.active = active
         self.generated = [str(p).casefold() for p in config.get("generated_paths", [])]
+        self.root_paths = config.get("root_paths", [])
 
     def write_denial(self, rel):
-        return write_denial(self.rules, self.role, self.active, rel, self.root)
+        return write_denial(self.rules, self.role, self.active, rel, self.root, self.root_paths)
 
     def may_write_generated(self, rel):
         role = self.rules["roles"].get(self.role, {})
@@ -2181,7 +2228,7 @@ def hook_decide(root, payload):
     role = agent if agent else "leader"
     tool = payload.get("tool_name")
     if tool in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
-        return file_tool_denial(root, rules, role, payload)
+        return file_tool_denial(root, rules, config, role, payload)
     if tool == "Bash":
         command = payload.get("tool_input", {}).get("command", "")
         cwd = payload.get("cwd") or str(root)
@@ -3060,8 +3107,11 @@ def toolchain_read_roots(tools):
     return sorted(root for root in roots if root.startswith(home + os.sep))
 
 
-def sandbox_profile(rules, read_roots=()):
-    """An allow-list: the project is read-only except the folders the workflow writes."""
+def sandbox_profile(rules, read_roots=(), root_paths=()):
+    """An allow-list: the project is read-only except the folders the workflow writes.
+
+    Literal root_paths become writable files; glob entries cannot be expressed as one file.
+    """
     policy = rules["sandbox"]
     exposed = set(policy["writable"]) & set(SANDBOX_NEVER_WRITABLE)
     if exposed:
@@ -3073,7 +3123,9 @@ def sandbox_profile(rules, read_roots=()):
         "workdir": {"access": "read"},
         "filesystem": {
             "allow": [f"$WORKDIR/{path}" for path in policy["writable"]] + policy["home_folders"],
-            "allow_file": policy["home_files"],
+            "allow_file": policy["home_files"] + [f"$WORKDIR/{path}" for path in root_paths
+                                                  if "*" not in path
+                                                  and not root_path_forbidden(path, rules["protected"])],
             "read": policy["login_read"] + list(read_roots),
             "bypass_protection": policy["login_read"],
         },
@@ -3123,7 +3175,8 @@ def cmd_sandbox(args):
     if is_temporary(root):
         raise HarnessError(f"{root} is in a temporary folder, which the sandbox cannot protect; move the project")
     path = root / SANDBOX_PROFILE
-    write_json(path, sandbox_profile(rules, toolchain_read_roots(stack_tools(root, config))))
+    write_json(path, sandbox_profile(rules, toolchain_read_roots(stack_tools(root, config)),
+                                     config.get("root_paths", [])))
     sandbox_preflight(root, path)
     os.chdir(root)
     os.execvp("nono", sandbox_command(path, args.claude_args))

@@ -39,6 +39,8 @@ harness hook blocks those writes.
 5. Write `tasks.md`: discrete steps in order, each with `[ ]` and the
    list of `R<n>` it covers. The transition refuses a spec with no `## R<n>` heading,
    no task, or a task that references no existing `R<n>`.
+   A task that writes a root path not listed in `root_paths` in
+   `.harness/config.json` is human action: mark it `(human)` in the task line.
 6. Run `.harness/bin/harness transition <name> spec_ready --as spec_author`.
 7. **STOP**. Do not invoke the implementer. Wait for human approval.
 

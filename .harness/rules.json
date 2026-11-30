@@ -70,7 +70,8 @@
         ".harness/state/techdebt_list.json"
       ],
       "deny": [".harness/progress/review_*"],
-      "generated_paths": true
+      "generated_paths": true,
+      "root_paths": true
     },
     "reviewer": {
       "allow": [".harness/progress/review_*"]

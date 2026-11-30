@@ -2,6 +2,7 @@
   "project": "{{project}}",
   "stack": "{{stack}}",
   "app_dir": "src",
+  "root_paths": [],
   "commands": {
     "test": "",
     "build": "",

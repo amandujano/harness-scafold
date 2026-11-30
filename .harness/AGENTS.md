@@ -21,7 +21,7 @@
 |---|---|---|
 | `src/` | The whole application: manifest, code and tests | To implement |
 | `.harness/manifest.json` | Hashes of harness files as installed, used by `harness update` | Never by hand |
-| `.harness/config.json` | Stack and test, build and lint commands, run from `src/` | Before running commands |
+| `.harness/config.json` | Stack, test, build and lint commands run from `src/`, and `root_paths` the implementer may write | Before running commands |
 | `.harness/rules.json` | States, transitions, role permissions, invariants | When a rule is unclear |
 | `.harness/state/feature_list.json` | Features and their status | Always |
 | `.harness/state/techdebt_list.json` | Ledger of shortcuts taken by agents | Always; and whenever you take a shortcut |

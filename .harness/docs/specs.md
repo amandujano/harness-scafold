@@ -113,6 +113,13 @@ Example:
 - [ ] T4 — Add a test for an invalid limit. Covers: R2.
 ```
 
+A task that writes a path outside `src/` and `.harness/`, such as the root
+`.gitignore`, is an implementer task only when that path is listed in `root_paths`
+in `.harness/config.json`. Otherwise mark it as human action with `(human)` in the
+task line, for example `- [ ] T5 — (human) Add dist/ to .gitignore. Covers: R3.`,
+so the implementer is not handed a task it cannot do. The human makes that change,
+and the implementer ticks the task once it is in place.
+
 The `implementer` marks `[x]` each task upon completion. The `reviewer`
 rejects if any `[ ]` remains, and `harness transition <name> done` refuses it too.
 

@@ -278,6 +278,14 @@ Paths in a stack's `generated` list, such as `dist` or `node_modules`, are writa
 the implementer through Bash, including at the project root. They can never match
 `.harness`, `.claude` or `.git`.
 
+`root_paths` in `.harness/config.json` lists project-root paths the implementer may
+write, such as `[".gitignore", "*.toml"]`, in the same glob syntax as `rules.json`. It
+is empty by default, and a missing field counts as empty. No other role gains anything.
+Entries can never reach `protected` paths in `rules.json` (`src/`, `.harness/`,
+`.claude/`, `.git/`, `.github/workflows/`) or contain `..`; `harness check` reports such
+an entry, and the hook never grants it. A spec task that writes a root path not listed
+there is marked `(human)`. Under `harness sandbox`, only literal entries are writable.
+
 Limits you should know:
 
 - Bash inspection is a **guardrail, not a sandbox**. It catches common write patterns,

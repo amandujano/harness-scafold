@@ -24,6 +24,9 @@ You are an implementer. Your job is to execute **a single** feature from
   or tools on your own.
 - The whole application lives in `src/`. Commands are in `.harness/config.json`
   and run from `src/`. Stack rules are in `.harness/docs/stack/`.
+- Outside `src/`, you may also write the project-root paths listed in `root_paths` in
+  `.harness/config.json`. A task marked `(human)` is done by a person: do not attempt it;
+  tick it once the change is in place.
 
 ## Protocol
 

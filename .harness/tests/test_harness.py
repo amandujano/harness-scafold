@@ -2829,6 +2829,34 @@ class ParserRegressionTests(HookCase):
             with self.subTest(command=command):
                 self.assert_blocked(self.bash(command, "implementer"))
 
+    def test_fused_fd_redirects_do_not_break_the_call_parser(self):
+        base = "harness transition alpha in_progress"
+        commands = [
+            f"{base} 2>&1 | tail -5",
+            f'{base} --reason "x" 2>&1',
+            f"{base} 2>/dev/null",
+            f"{base} >&2",
+            f"{base} 1>/dev/null 2>&1",
+        ]
+        for command in commands:
+            with self.subTest(command=command):
+                self.assert_allowed(self.bash(command, "leader"))
+
+    def test_fused_fd_redirects_still_check_their_target(self):
+        commands = [
+            "echo x 2>.harness/state/feature_list.json",
+            "echo x 2>>src/x",
+            "echo x 1>src/x",
+            "echo x &>src/x",
+        ]
+        for command in commands:
+            with self.subTest(command=command):
+                self.assert_blocked(self.bash(command, "leader"))
+
+    def test_fused_fd_redirects_do_not_unlock_approval(self):
+        self.assert_blocked(self.bash("harness approve alpha 2>&1", "leader"))
+        self.assert_blocked(self.bash("harness approve alpha 2>&1", "implementer"))
+
     def test_hook_accepts_the_equals_spelling_of_the_real_role(self):
         self.assert_allowed(self.bash("harness transition alpha blocked --as=implementer --reason x", "implementer"))
 
@@ -3066,6 +3094,76 @@ class BashWriterTests(HookCase):
                 self.write(CONFIG, json.dumps(config))
                 self.assertEqual(self.bash("rm -rf .harness/rules.json", "implementer").returncode, 2)
                 self.assert_check_fails("is not allowed")
+
+
+class RootPathTests(HookCase):
+    def set_root_paths(self, paths):
+        config = self.read_json(CONFIG)
+        config["root_paths"] = paths
+        self.write(CONFIG, json.dumps(config))
+
+    def test_new_projects_declare_no_root_paths(self):
+        self.assertEqual(self.read_json(CONFIG)["root_paths"], [])
+
+    def test_implementer_writes_a_listed_root_path(self):
+        self.set_root_paths([".gitignore", "*.toml"])
+        self.assert_allowed(self.write_call(".gitignore", "implementer"))
+        self.assert_allowed(self.hook("Edit", {"file_path": str(self.root / "pyproject.toml"),
+                                               "old_string": "a", "new_string": "b"}, "implementer"))
+        self.assert_allowed(self.bash("echo dist/ >> .gitignore", "implementer"))
+
+    def test_implementer_stays_blocked_on_an_unlisted_root_path(self):
+        self.set_root_paths([".gitignore"])
+        self.assert_blocked(self.write_call(".dockerignore", "implementer"))
+        self.assert_blocked(self.bash("echo x >> .dockerignore", "implementer"))
+
+    def test_other_roles_gain_nothing(self):
+        self.set_root_paths([".gitignore"])
+        for agent in ("leader", "spec_author", "reviewer", "general-purpose"):
+            with self.subTest(agent=agent):
+                self.assert_blocked(self.write_call(".gitignore", agent))
+                self.assert_blocked(self.bash("echo x >> .gitignore", agent))
+
+    def test_missing_field_behaves_as_empty(self):
+        config = self.read_json(CONFIG)
+        config.pop("root_paths", None)
+        self.write(CONFIG, json.dumps(config))
+        self.assert_blocked(self.write_call(".gitignore", "implementer"))
+        self.assert_blocked(self.bash("echo x >> .gitignore", "implementer"))
+        self.assert_check_passes()
+
+    def test_the_floor_wins_over_a_listed_path(self):
+        floor = [".github/workflows/ci.yml", ".claude/settings.json", ".harness/rules.json", ".git/config",
+                 ".github/**", "**", "*/settings.json", "docs/.git/config"]
+        self.set_root_paths(floor)
+        for path in (".github/workflows/ci.yml", ".claude/settings.json", ".harness/rules.json", ".git/config",
+                     "docs/.git/config"):
+            with self.subTest(path=path):
+                self.assert_blocked(self.write_call(path, "implementer"))
+                self.assert_blocked(self.bash(f"echo x >> {path}", "implementer"))
+
+    def test_check_rejects_a_forbidden_entry(self):
+        for entry in (".github/workflows/ci.yml", ".claude/settings.json", ".github/*/ci.yml", "**",
+                      "src/app/x.py", "/etc/hosts", "../outside", "docs/.git/config"):
+            with self.subTest(entry=entry):
+                self.set_root_paths([entry])
+                self.assert_check_fails("root path")
+
+    def test_check_rejects_a_malformed_field(self):
+        for value in (".gitignore", [1], {"a": 1}, [""]):
+            with self.subTest(value=value):
+                self.set_root_paths(value)
+                self.assert_check_fails("root_paths")
+
+    def test_check_accepts_ordinary_root_paths(self):
+        self.set_root_paths([".gitignore", "*.toml", ".github/*.yml", "scripts/**"])
+        self.assert_check_passes()
+
+    def test_literal_root_paths_are_writable_in_the_sandbox(self):
+        module = SandboxTests.load_cli(self)
+        profile = module.sandbox_profile(self.read_json(RULES), root_paths=[".gitignore", "*.toml"])
+        self.assertIn("$WORKDIR/.gitignore", profile["filesystem"]["allow_file"])
+        self.assertFalse(any("toml" in path for path in profile["filesystem"]["allow_file"]))
 
 
 class DocumentationTests(unittest.TestCase):

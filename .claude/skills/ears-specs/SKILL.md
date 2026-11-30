@@ -43,6 +43,8 @@ feature crosses a boundary.
 
 Small, ordered, each naming the file or unit it changes. A task for each test is fine;
 `T<n>` numbers are stable because `harness task start` records them.
+A task that writes a project-root path not listed in `root_paths` in `.harness/config.json`
+needs a person: mark it `(human)` in the task line, as `.harness/docs/specs.md` shows.
 
 ## Output Contract
 
